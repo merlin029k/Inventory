@@ -1,0 +1,1718 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ETS PerahGroup — Gestion de Stock & Facturation (POS)</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & JetBrains Mono for tabular numbers / receipt -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <!-- Font Awesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            navy: {
+              900: '#10243E',
+              800: '#1E3A5F',
+              700: '#274B7A',
+              100: '#EBF2FA',
+              50: '#F5F8FC'
+            }
+          },
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace']
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #F1F5F9;
+      color: #0F172A;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    /* Custom scrollbar for clean spreadsheet tables */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #F1F5F9;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #CBD5E1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94A3B8;
+    }
+
+    /* Authentic Stamp Styling on Printable Receipt */
+    .livre-stamp {
+      border: 2.5px solid #B91C1C;
+      color: #B91C1C;
+      transform: rotate(-7deg);
+      font-family: 'JetBrains Mono', monospace;
+      letter-spacing: 0.04em;
+      box-shadow: inset 0 0 0 1px rgba(185, 28, 28, 0.35);
+    }
+
+    /* Print Styles: Isolate ONLY the printable receipt modal */
+    @media print {
+      body * {
+        visibility: hidden !important;
+      }
+      #receipt-modal,
+      #receipt-modal * {
+        visibility: visible !important;
+      }
+      #receipt-modal {
+        position: fixed !important;
+        inset: 0 !important;
+        background: #FFFFFF !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        display: block !important;
+        overflow: visible !important;
+      }
+      #receipt-modal-card {
+        box-shadow: none !important;
+        border: none !important;
+        max-width: 100% !important;
+        width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Toast Notification Container (Replaces alert) -->
+  <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Confirmation Modal (Replaces confirm) -->
+  <div id="confirm-modal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-xs items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200">
+      <div class="flex items-center gap-3 mb-3">
+        <div class="w-10 h-10 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+          <i class="fa-solid fa-triangle-exclamation text-lg"></i>
+        </div>
+        <h3 id="confirm-title" class="text-lg font-bold text-slate-900">Confirmation</h3>
+      </div>
+      <p id="confirm-message" class="text-sm text-slate-600 mb-6 leading-relaxed"></p>
+      <div class="flex justify-end gap-3">
+        <button id="confirm-cancel-btn" class="px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition">
+          Annuler
+        </button>
+        <button id="confirm-ok-btn" class="px-4 py-2.5 rounded-xl text-sm font-semibold text-white bg-navy-800 hover:bg-navy-900 transition">
+          Confirmer
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Top Brand Header -->
+  <header class="bg-navy-800 text-white shadow-md border-b border-navy-700">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div class="flex items-center gap-3.5">
+        <div class="w-12 h-12 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center text-amber-300 shrink-0">
+          <i class="fa-solid fa-boxes-stacked text-2xl"></i>
+        </div>
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <h1 class="text-xl sm:text-2xl font-extrabold tracking-tight">ETS PerahGroup</h1>
+            <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-400/20 text-amber-200 border border-amber-300/30">
+              Demi-Gros et Détail
+            </span>
+          </div>
+          <p class="text-xs sm:text-sm text-slate-300 mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span><i class="fa-solid fa-location-dot text-amber-400 mr-1"></i>Marché Central, Yaoundé</span>
+            <span class="hidden sm:inline text-slate-500">•</span>
+            <span><i class="fa-solid fa-coins text-emerald-400 mr-1"></i>Devise : <strong>FCFA</strong></span>
+          </p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5">
+        <div class="flex items-center rounded-xl border border-white/15 bg-white/10 p-1" aria-label="Language selection">
+          <button id="lang-fr" onclick="setLanguage('fr')" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white text-navy-800 shadow-sm transition" type="button">FR</button>
+          <button id="lang-en" onclick="setLanguage('en')" class="px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-200 hover:bg-white/10 transition" type="button">EN</button>
+        </div>
+        <button id="admin-login-btn" onclick="openAdminLogin()" class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-navy-900 text-xs sm:text-sm font-bold flex items-center gap-2 shadow-xs transition" type="button">
+          <i class="fa-solid fa-shield-halved"></i><span>Admin</span>
+        </button>
+        <button id="export-stock-btn" onclick="exportStockCSV()" class="hidden px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold items-center gap-2 shadow-xs transition">
+          <i class="fa-solid fa-file-excel"></i>
+          <span>Exporter Stock (CSV)</span>
+        </button>
+        <button id="reset-demo-btn" onclick="promptResetDemo()" class="hidden px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 border border-white/15 text-xs sm:text-sm font-medium items-center gap-2 transition" title="Réinitialiser les données de démonstration">
+          <i class="fa-solid fa-rotate-left"></i>
+          <span>Réinitialiser Démo</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Live KPI Summary Bar -->
+  <section class="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5">
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+      <!-- KPI 1: Total SKUs (Admin only) -->
+      <div id="kpi-skus-card" class="hidden bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs">
+        <div class="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase tracking-wider">
+          <span>Articles (SKUs)</span>
+          <span class="w-7 h-7 rounded-lg bg-navy-100 text-navy-800 flex items-center justify-center">
+            <i class="fa-solid fa-barcode"></i>
+          </span>
+        </div>
+        <div id="kpi-skus" class="text-2xl font-extrabold text-slate-900 mt-2 tabular-nums">0</div>
+        <div class="text-xs text-slate-500 mt-1">Catalogue actif</div>
+      </div>
+
+      <!-- KPI 2: Stock Value (Admin only) -->
+      <div id="kpi-stock-card" class="hidden bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs">
+        <div class="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase tracking-wider">
+          <span>Valeur du Stock</span>
+          <span class="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+            <i class="fa-solid fa-warehouse"></i>
+          </span>
+        </div>
+        <div id="kpi-stock-value" class="text-xl sm:text-2xl font-extrabold text-navy-800 mt-2 tabular-nums">0 FCFA</div>
+        <div class="text-xs text-slate-500 mt-1">Valorisation au PU vente</div>
+      </div>
+
+      <!-- KPI 3: Total Sales Revenue -->
+      <div class="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs">
+        <div class="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase tracking-wider">
+          <span>Ventes Totales</span>
+          <span class="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
+            <i class="fa-solid fa-cash-register"></i>
+          </span>
+        </div>
+        <div id="kpi-sales-total" class="text-xl sm:text-2xl font-extrabold text-emerald-700 mt-2 tabular-nums">0 FCFA</div>
+        <div id="kpi-sales-count" class="text-xs text-slate-500 mt-1">1 facture enregistrée</div>
+      </div>
+
+      <!-- KPI 4: Total Restock Cost (Admin only) -->
+      <div id="kpi-restock-card" class="hidden bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs">
+        <div class="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase tracking-wider">
+          <span>Achats / Réappro</span>
+          <span class="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
+            <i class="fa-solid fa-truck-ramp-box"></i>
+          </span>
+        </div>
+        <div id="kpi-restock-total" class="text-xl sm:text-2xl font-extrabold text-indigo-700 mt-2 tabular-nums">0 FCFA</div>
+        <div id="kpi-restock-count" class="text-xs text-slate-500 mt-1">0 entrées enregistrées</div>
+      </div>
+
+      <!-- KPI 5: Low / Out of Stock Alerts (Admin only) -->
+      <div id="kpi-alerts-card" class="hidden col-span-2 sm:col-span-1 bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs">
+        <div class="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase tracking-wider">
+          <span>Alertes Stock</span>
+          <span class="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
+            <i class="fa-solid fa-bell"></i>
+          </span>
+        </div>
+        <div id="kpi-alerts" class="text-2xl font-extrabold text-amber-600 mt-2 tabular-nums">0</div>
+        <div class="text-xs text-slate-500 mt-1">À commander / Rupture</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Navigation Tabs -->
+  <nav class="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5">
+    <div class="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-xs grid grid-cols-2 lg:grid-cols-4 gap-1.5">
+      <button onclick="switchTab('pos')" id="tab-btn-pos" class="tab-btn flex items-center justify-center gap-2 px-3 py-3 rounded-xl text-xs sm:text-sm font-bold transition bg-navy-800 text-white shadow-xs">
+        <i class="fa-solid fa-receipt"></i>
+        <span>1. Vente / Nouvelle Facture</span>
+      </button>
+      <button onclick="switchTab('stock')" id="tab-btn-stock" class="hidden tab-btn flex items-center justify-center gap-2 px-3 py-3 rounded-xl text-xs sm:text-sm font-bold transition text-slate-600 hover:bg-slate-100">
+        <i class="fa-solid fa-table-list"></i>
+        <span>2. Stock Master (Inventaire)</span>
+      </button>
+      <button onclick="switchTab('restock')" id="tab-btn-restock" class="tab-btn flex items-center justify-center gap-2 px-3 py-3 rounded-xl text-xs sm:text-sm font-bold transition text-slate-600 hover:bg-slate-100">
+        <i class="fa-solid fa-cart-flatbed"></i>
+        <span>3. Entrée Stock (Achats)</span>
+      </button>
+      <button onclick="switchTab('history')" id="tab-btn-history" class="tab-btn flex items-center justify-center gap-2 px-3 py-3 rounded-xl text-xs sm:text-sm font-bold transition text-slate-600 hover:bg-slate-100">
+        <i class="fa-solid fa-file-invoice"></i>
+        <span>4. Historique & Reçus</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Main Workspace -->
+  <main class="max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 flex-1">
+
+    <!-- =================================================================== -->
+    <!-- TAB 1: POINT OF SALE / NEW FACTURE (AUTO-DEDUCT STOCK)              -->
+    <!-- =================================================================== -->
+    <div id="tab-pos" class="tab-panel space-y-5">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+        <!-- Left Column: Invoice Header & Line Item Adder (5 cols) -->
+        <div class="lg:col-span-5 space-y-5">
+          <!-- Invoice Metadata Card -->
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-5">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+              <h2 class="font-bold text-navy-800 flex items-center gap-2">
+                <i class="fa-solid fa-file-signature text-navy-700"></i>
+                <span>En-tête de la Facture</span>
+              </h2>
+              <span class="px-2.5 py-1 rounded-lg bg-navy-100 text-navy-800 text-xs font-mono font-bold">
+                Déduction Auto
+              </span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3.5">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Facture N°</label>
+                <input type="text" id="pos-facture-num" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 font-mono font-bold text-navy-800 text-sm focus:outline-none focus:ring-2 focus:ring-navy-800" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Date</label>
+                <input type="date" id="pos-date" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-navy-800" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Vendeur</label>
+                <input type="text" id="pos-vendeur" value="ANGELA" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm uppercase focus:outline-none focus:ring-2 focus:ring-navy-800" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Caissier</label>
+                <input type="text" id="pos-caissier" value="MB" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm uppercase focus:outline-none focus:ring-2 focus:ring-navy-800" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Add Product Line Card -->
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-5">
+            <h2 class="font-bold text-navy-800 flex items-center gap-2 border-b border-slate-100 pb-3 mb-4">
+              <i class="fa-solid fa-cart-plus text-emerald-600"></i>
+              <span>Ajouter un Article à la Vente</span>
+            </h2>
+
+            <div class="space-y-3.5">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Recherche rapide produit</label>
+                <div class="relative">
+                  <i class="fa-solid fa-magnifying-glass absolute left-3 top-3 text-slate-400 text-xs"></i>
+                  <input type="text" id="pos-product-filter" oninput="populatePosProductSelect()" placeholder="Taper nom ou référence (ex: Huile, BONTON24)..." class="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-navy-800" />
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Sélectionner l'article</label>
+                <select id="pos-product-select" onchange="updatePosSelectedInfo()" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-medium focus:outline-none focus:ring-2 focus:ring-navy-800"></select>
+              </div>
+
+              <!-- Live Stock & Price Pill for Selected Item -->
+              <div id="pos-selected-info" class="hidden" aria-hidden="true"></div>
+
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Quantité (Qté)</label>
+                  <input type="number" id="pos-qty" value="1" min="0.1" step="0.5" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-mono font-bold text-sm focus:outline-none focus:ring-2 focus:ring-navy-800" />
+                  <span class="text-[11px] text-slate-400">Ex: 1, 2, ou 0.5 (demi)</span>
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">PU Consommateur (FCFA)</label>
+                  <input type="number" id="pos-custom-price" min="0" step="50" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-mono font-semibold text-sm focus:outline-none focus:ring-2 focus:ring-navy-800" />
+                  <span class="text-[11px] text-slate-400">Modifiable si remise</span>
+                </div>
+              </div>
+
+              <button onclick="addPosLineItem()" class="w-full py-3 px-4 rounded-xl bg-navy-800 hover:bg-navy-900 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition cursor-pointer">
+                <i class="fa-solid fa-plus"></i>
+                <span>Ajouter à la Facture</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Column: Live Draft Facture Table & Validate (7 cols) -->
+        <div class="lg:col-span-7 flex flex-col">
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 flex-1 flex flex-col justify-between">
+            <div>
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 mb-4">
+                <div>
+                  <h2 class="font-bold text-navy-800 text-base sm:text-lg flex items-center gap-2">
+                    <i class="fa-solid fa-file-invoice-dollar text-navy-700"></i>
+                    <span>Lignes de la Facture en Cours</span>
+                  </h2>
+                  <p class="text-xs text-slate-500">Le stock sera automatiquement déduit dès la validation.</p>
+                </div>
+                <button onclick="clearPosCart()" class="text-xs font-semibold text-red-600 hover:text-red-700 px-2.5 py-1.5 rounded-lg hover:bg-red-50 transition">
+                  <i class="fa-solid fa-trash-can mr-1"></i>Vider
+                </button>
+              </div>
+
+              <!-- Draft Lines Table -->
+              <div class="overflow-x-auto border border-slate-200 rounded-xl">
+                <table class="w-full text-left border-collapse">
+                  <thead>
+                    <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600 tracking-wider">
+                      <th class="py-2.5 px-3">Réf.</th>
+                      <th class="py-2.5 px-3">Désignation</th>
+                      <th class="py-2.5 px-3 text-right">Qté</th>
+                      <th class="py-2.5 px-3 text-right">PU</th>
+                      <th class="py-2.5 px-3 text-center">Cond.</th>
+                      <th class="py-2.5 px-3 text-right">Montant TTC</th>
+                      <th class="py-2.5 px-2 text-center"></th>
+                    </tr>
+                  </thead>
+                  <tbody id="pos-cart-tbody" class="divide-y divide-slate-100 text-xs sm:text-sm">
+                    <!-- Rendered dynamically -->
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Totals & Finalize Action -->
+            <div class="mt-6 pt-4 border-t border-slate-200">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-navy-50 border border-navy-100 rounded-2xl p-4 mb-4">
+                <div>
+                  <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Total TTC à Payer</span>
+                  <div class="text-xs text-slate-500 mt-0.5"><span id="pos-item-count">0</span> article(s) sur cette facture</div>
+                </div>
+                <div id="pos-grand-total" class="text-2xl sm:text-3xl font-extrabold text-navy-800 font-mono tabular-nums">
+                  0 FCFA
+                </div>
+              </div>
+
+              <button onclick="validateAndSaveFacture()" class="w-full py-3.5 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm sm:text-base flex items-center justify-center gap-2.5 shadow-md transition cursor-pointer">
+                <i class="fa-solid fa-circle-check text-lg"></i>
+                <span>Valider la Vente, Déduire le Stock & Imprimer Reçu</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- TAB 2: STOCK MASTER (SPREADSHEET INVENTORY & ADD PRODUCT)           -->
+    <!-- =================================================================== -->
+    <div id="tab-stock" class="tab-panel hidden space-y-5">
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-5">
+        <!-- Toolbar -->
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <div>
+            <h2 class="text-lg font-extrabold text-navy-800 flex items-center gap-2">
+              <i class="fa-solid fa-table text-navy-700"></i>
+              <span>Stock Master — Inventaire Temps Réel</span>
+            </h2>
+            <p class="text-xs text-slate-500">Cliquez sur un Prix Unitaire ou Seuil d'alerte pour le modifier directement comme dans Excel.</p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2.5">
+            <button onclick="toggleNewProductModal(true)" class="px-4 py-2.5 rounded-xl bg-navy-800 hover:bg-navy-900 text-white text-xs sm:text-sm font-bold flex items-center gap-2 shadow-xs transition">
+              <i class="fa-solid fa-plus"></i>
+              <span>Nouveau Produit (+)</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Search & Filter Bar -->
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 my-4">
+          <div class="sm:col-span-7 relative">
+            <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-3 text-slate-400 text-sm"></i>
+            <input type="text" id="stock-search" oninput="renderStockTable()" placeholder="Rechercher par Référence ou Désignation..." class="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-navy-800" />
+          </div>
+          <div class="sm:col-span-5">
+            <select id="stock-status-filter" onchange="renderStockTable()" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-navy-800">
+              <option value="ALL">Tous les statuts de stock</option>
+              <option value="IN_STOCK">En Stock (Normal)</option>
+              <option value="LOW">À Commander (Stock Faible)</option>
+              <option value="OUT">Rupture de Stock (0)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Spreadsheet Table -->
+        <div class="overflow-x-auto border border-slate-200 rounded-xl">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-navy-800 text-white text-[11px] font-bold uppercase tracking-wider">
+                <th class="py-3 px-3">Référence</th>
+                <th class="py-3 px-3">Désignation</th>
+                <th class="py-3 px-3 text-center">Cond.</th>
+                <th class="py-3 px-3 text-right">PU Vente (FCFA)</th>
+                <th class="py-3 px-3 text-right">Stock Initial</th>
+                <th class="py-3 px-3 text-right text-emerald-300">Entrées (+)</th>
+                <th class="py-3 px-3 text-right text-amber-300">Vendus (-)</th>
+                <th class="py-3 px-3 text-right bg-navy-900">Stock Actuel</th>
+                <th class="py-3 px-3 text-right">Seuil Alerte</th>
+                <th class="py-3 px-3 text-center">Statut</th>
+                <th class="py-3 px-3 text-right">Valeur Stock</th>
+              </tr>
+            </thead>
+            <tbody id="stock-master-tbody" class="divide-y divide-slate-200 text-xs sm:text-sm">
+              <!-- Populated via JS -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- TAB 3: STOCK IN / RESTOCK (ACHATS FOURNISSEURS)                     -->
+    <!-- =================================================================== -->
+    <div id="tab-restock" class="tab-panel hidden space-y-5">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+        <!-- Left Form: Record Restock (5 cols) -->
+        <div class="lg:col-span-5">
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-5">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+              <h2 class="font-bold text-navy-800 flex items-center gap-2">
+                <i class="fa-solid fa-truck-loading text-indigo-600"></i>
+                <span>Enregistrer un Arrivage / Achat</span>
+              </h2>
+              <button onclick="toggleNewProductModal(true)" class="text-xs font-bold text-navy-800 hover:underline">
+                + Créer Produit
+              </button>
+            </div>
+
+            <form onsubmit="submitRestockForm(event)" class="space-y-3.5">
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Date d'arrivée</label>
+                  <input type="date" id="restock-date" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-navy-800" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">N° Bon / Fournisseur</label>
+                  <input type="text" id="restock-supplier" placeholder="Ex: BL-402 / Grossiste" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm uppercase focus:outline-none focus:ring-2 focus:ring-navy-800" />
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Article acheté</label>
+                <select id="restock-product-select" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-medium focus:outline-none focus:ring-2 focus:ring-navy-800"></select>
+              </div>
+
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Quantité ajoutée (+)</label>
+                  <input type="number" id="restock-qty" min="0.5" step="0.5" value="10" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-mono font-bold text-emerald-700 text-sm focus:outline-none focus:ring-2 focus:ring-navy-800" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Coût Achat Unitaire (FCFA)</label>
+                  <input type="number" id="restock-unit-cost" min="0" step="50" required placeholder="Ex: 9500" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-mono font-semibold text-sm focus:outline-none focus:ring-2 focus:ring-navy-800" />
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Observation / Note (Optionnel)</label>
+                <input type="text" id="restock-notes" placeholder="Ex: Livraison dépôt central..." class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-navy-800" />
+              </div>
+
+              <button type="submit" class="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition cursor-pointer">
+                <i class="fa-solid fa-plus-circle"></i>
+                <span>Ajouter au Stock Master</span>
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Right Table: Restock History Log (7 cols) -->
+        <div class="lg:col-span-7">
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-5">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+              <div>
+                <h2 class="font-bold text-navy-800 flex items-center gap-2">
+                  <i class="fa-solid fa-clock-rotate-left text-indigo-600"></i>
+                  <span>Journal des Entrées en Stock (Achats)</span>
+                </h2>
+                <p class="text-xs text-slate-500">Historique des réapprovisionnements ajoutés automatiquement au stock.</p>
+              </div>
+            </div>
+
+            <div class="overflow-x-auto border border-slate-200 rounded-xl">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider">
+                    <th class="py-2.5 px-3">Date</th>
+                    <th class="py-2.5 px-3">Bon / Fourn.</th>
+                    <th class="py-2.5 px-3">Article</th>
+                    <th class="py-2.5 px-3 text-right">Qté (+)</th>
+                    <th class="py-2.5 px-3 text-right">Coût Unit.</th>
+                    <th class="py-2.5 px-3 text-right">Total Achat</th>
+                  </tr>
+                </thead>
+                <tbody id="restock-history-tbody" class="divide-y divide-slate-100 text-xs sm:text-sm">
+                  <!-- Populated via JS -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- TAB 4: FACTURE HISTORY & PRINTABLE RECEIPT                          -->
+    <!-- =================================================================== -->
+    <div id="tab-history" class="tab-panel hidden space-y-5">
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <div>
+            <h2 class="text-lg font-extrabold text-navy-800 flex items-center gap-2">
+              <i class="fa-solid fa-folder-open text-navy-700"></i>
+              <span>Historique des Factures Clients</span>
+            </h2>
+            <p class="text-xs text-slate-500">Cliquez sur « Voir / Imprimer Reçu » pour afficher le format papier officiel ETS PerahGroup.</p>
+          </div>
+          <div class="relative w-full sm:w-72">
+            <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-3 text-slate-400 text-sm"></i>
+            <input type="text" id="facture-search" oninput="renderFactureHistory()" placeholder="N° Facture ou Nom Client..." class="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-navy-800" />
+          </div>
+        </div>
+
+        <div class="overflow-x-auto border border-slate-200 rounded-xl mt-4">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider">
+                <th class="py-3 px-4">Facture N°</th>
+                <th class="py-3 px-4">Date</th>
+                <th class="py-3 px-4">Nom Client</th>
+                <th class="py-3 px-4">Vendeur / Caissier</th>
+                <th class="py-3 px-4 text-center">Lignes</th>
+                <th class="py-3 px-4 text-right">Montant Total TTC</th>
+                <th class="py-3 px-4 text-center">Action</th>
+              </tr>
+            </thead>
+            <tbody id="facture-history-tbody" class="divide-y divide-slate-100 text-xs sm:text-sm">
+              <!-- Populated via JS -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL: ADD NEW PRODUCT TO CATALOG                                     -->
+  <!-- ===================================================================== -->
+  <div id="new-product-modal" class="fixed inset-0 z-40 hidden bg-slate-900/60 backdrop-blur-xs items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 border border-slate-200">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+        <h3 class="text-lg font-extrabold text-navy-800 flex items-center gap-2">
+          <i class="fa-solid fa-box-open text-navy-700"></i>
+          <span>Ajouter un Nouveau Produit au Catalogue</span>
+        </h3>
+        <button onclick="toggleNewProductModal(false)" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <form onsubmit="submitNewProductForm(event)" class="space-y-3.5">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Référence (Code SKU) *</label>
+            <input type="text" id="np-ref" required placeholder="Ex: RIZPAR25" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-mono uppercase text-sm focus:outline-none focus:ring-2 focus:ring-navy-800" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Conditionnement (Cond.) *</label>
+            <select id="np-cond" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-navy-800">
+              <option value="CART">CART (Carton)</option>
+              <option value="PALET">PALET (Palette)</option>
+              <option value="BIDON">BIDON</option>
+              <option value="BOITE">BOITE</option>
+              <option value="SAC">SAC</option>
+              <option value="UNITÉ">UNITÉ</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Désignation complète *</label>
+          <input type="text" id="np-name" required placeholder="Ex: RIZ PARFUME 25KG SAC" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 uppercase text-sm font-medium focus:outline-none focus:ring-2 focus:ring-navy-800" />
+        </div>
+
+        <div class="grid grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">PU Vente (FCFA) *</label>
+            <input type="number" id="np-price" min="0" step="50" required placeholder="15000" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-mono font-bold text-sm focus:outline-none focus:ring-2 focus:ring-navy-800" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Stock Initial *</label>
+            <input type="number" id="np-stock" min="0" step="0.5" value="10" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-mono font-bold text-sm focus:outline-none focus:ring-2 focus:ring-navy-800" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Seuil Alerte *</label>
+            <input type="number" id="np-reorder" min="0" step="1" value="3" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-navy-800" />
+          </div>
+        </div>
+
+        <div class="flex justify-end gap-2.5 pt-3 border-t border-slate-100">
+          <button type="button" onclick="toggleNewProductModal(false)" class="px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 transition">
+            Annuler
+          </button>
+          <button type="submit" class="px-5 py-2.5 rounded-xl text-sm font-bold text-white bg-navy-800 hover:bg-navy-900 transition">
+            Enregistrer le Produit
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL: PRINTABLE ETS PerahGroup PAPER-STYLE FACTURE                     -->
+  <!-- ===================================================================== -->
+  <div id="receipt-modal" class="fixed inset-0 z-50 hidden bg-slate-900/70 backdrop-blur-xs overflow-y-auto p-3 sm:p-6">
+    <div id="receipt-modal-card" class="bg-white max-w-3xl mx-auto rounded-2xl shadow-2xl border border-slate-300 overflow-hidden my-4">
+      <!-- Top Action Bar (Hidden when printing) -->
+      <div class="no-print bg-navy-800 text-white px-5 py-3.5 flex items-center justify-between">
+        <span class="text-sm font-bold flex items-center gap-2">
+          <i class="fa-solid fa-print"></i>
+          <span>Aperçu Facture Officielle — ETS PerahGroup</span>
+        </span>
+        <div class="flex items-center gap-2">
+          <button onclick="window.print()" class="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 transition cursor-pointer">
+            <i class="fa-solid fa-print"></i>
+            <span>Imprimer</span>
+          </button>
+          <button onclick="closeReceiptModal()" class="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs sm:text-sm font-semibold transition cursor-pointer">
+            Fermer
+          </button>
+        </div>
+      </div>
+
+      <!-- Authentic Receipt Paper Layout -->
+      <div id="receipt-printable-body" class="p-6 sm:p-8 text-slate-900 bg-white">
+        <!-- Populated dynamically -->
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- JAVASCRIPT APPLICATION LOGIC                                          -->
+  <!-- ===================================================================== -->
+  <script>
+    const STORAGE_KEY = 'ets_top_five_pos_v1';
+
+    // -----------------------------------------------------------------------
+    // 1. INITIAL DEMO DATA (Exact items & Facture N° 69580 from user receipt)
+    // -----------------------------------------------------------------------
+    function getDefaultData() {
+      return {
+        products: [],
+        factures: [],
+        restocks: []
+      };
+    }
+
+    let appState = loadState();
+    let posCart = [];
+
+    function loadState() {
+      const def = getDefaultData();
+      saveState(def);
+      return def;
+    }
+
+    function saveState(stateToSave = appState) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToSave));
+      } catch (e) {
+        console.error('Erreur sauvegarde localStorage:', e);
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // 2. STOCK COMPUTATION ENGINE (Excel Formula Equivalent)
+    // Current Stock = Initial Stock + Stock In (+) - Sold Qty (-)
+    // -----------------------------------------------------------------------
+    function getProductMetrics(product) {
+      const stockIn = appState.restocks
+        .filter(r => r.ref === product.ref)
+        .reduce((sum, r) => sum + Number(r.qty), 0);
+
+      const soldQty = appState.factures
+        .flatMap(f => f.items)
+        .filter(item => item.ref === product.ref)
+        .reduce((sum, item) => sum + Number(item.qty), 0);
+
+      // Round to 2 decimals to prevent floating-point issues with 0.5 quantities
+      const currentStock = Math.round((Number(product.initialStock) + stockIn - soldQty) * 100) / 100;
+      const stockValue = Math.round(currentStock * Number(product.price));
+
+      let status = 'IN_STOCK';
+      if (currentStock <= 0) {
+        status = 'OUT';
+      } else if (currentStock <= Number(product.reorderLevel)) {
+        status = 'LOW';
+      }
+
+      return { stockIn, soldQty, currentStock, stockValue, status };
+    }
+
+    function formatFCFA(amount) {
+      return Number(amount || 0).toLocaleString('fr-FR') + ' FCFA';
+    }
+
+    function formatQty(qty) {
+      const num = Number(qty || 0);
+      return Number.isInteger(num) ? num.toString() : num.toFixed(2);
+    }
+
+    function getNextFactureNumber() {
+      const nums = appState.factures
+        .map(f => parseInt(String(f.factureNum).replace(/\D/g, ''), 10))
+        .filter(n => !isNaN(n));
+      const maxNum = nums.length ? Math.max(...nums) : 69580;
+      return String(maxNum + 1);
+    }
+
+    // -----------------------------------------------------------------------
+    // 3. UI NOTIFICATIONS & CONFIRMATION DIALOGS (No alert/confirm)
+    // -----------------------------------------------------------------------
+    function showToast(message, type = 'success') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      const styles = {
+        success: 'bg-emerald-700 text-white border-emerald-600',
+        error: 'bg-red-700 text-white border-red-600',
+        warning: 'bg-amber-600 text-white border-amber-500',
+        info: 'bg-navy-800 text-white border-navy-700'
+      };
+      const icons = {
+        success: 'fa-circle-check',
+        error: 'fa-circle-exclamation',
+        warning: 'fa-triangle-exclamation',
+        info: 'fa-circle-info'
+      };
+
+      toast.className = `pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-xl shadow-lg border text-xs sm:text-sm font-semibold transition-all duration-300 ${styles[type] || styles.info}`;
+      toast.innerHTML = `
+        <i class="fa-solid ${icons[type] || icons.info} text-base shrink-0"></i>
+        <span class="flex-1">${message}</span>
+      `;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(-6px)';
+        setTimeout(() => toast.remove(), 300);
+      }, 3600);
+    }
+
+    function showConfirmDialog(title, message, onConfirm) {
+      const modal = document.getElementById('confirm-modal');
+      document.getElementById('confirm-title').textContent = title;
+      document.getElementById('confirm-message').textContent = message;
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+
+      const cancelBtn = document.getElementById('confirm-cancel-btn');
+      const okBtn = document.getElementById('confirm-ok-btn');
+
+      const cleanup = () => {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      };
+
+      cancelBtn.onclick = cleanup;
+      okBtn.onclick = () => {
+        cleanup();
+        onConfirm();
+      };
+    }
+
+    function promptResetDemo() {
+      showConfirmDialog(
+        'Réinitialiser les données démo ?',
+        'Toutes les nouvelles factures, modifications de prix et réapprovisionnements enregistrés dans ce navigateur seront remplacés par les données initiales ETS PerahGroup (Facture N° 69580).',
+        () => {
+          localStorage.removeItem(STORAGE_KEY);
+          appState = loadState();
+          posCart = [];
+          initFormDefaults();
+          refreshAllUI();
+          showToast('Données réinitialisées avec succès.', 'info');
+        }
+      );
+    }
+
+    // -----------------------------------------------------------------------
+    // 4. NAVIGATION TABS
+    // -----------------------------------------------------------------------
+    function switchTab(tabName) {
+      if ((tabName === 'stock' || tabName === 'restock') && !requireAdmin()) return;
+      document.querySelectorAll('.tab-panel').forEach(panel => panel.classList.add('hidden'));
+      document.getElementById(`tab-${tabName}`).classList.remove('hidden');
+
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.classList.remove('bg-navy-800', 'text-white', 'shadow-xs');
+        btn.classList.add('text-slate-600', 'hover:bg-slate-100');
+      });
+
+      const activeBtn = document.getElementById(`tab-btn-${tabName}`);
+      activeBtn.classList.add('bg-navy-800', 'text-white', 'shadow-xs');
+      activeBtn.classList.remove('text-slate-600', 'hover:bg-slate-100');
+    }
+
+    // -----------------------------------------------------------------------
+    // 5. KPI & MASTER REFRESH
+    // -----------------------------------------------------------------------
+    function updateKPIs() {
+      let totalStockValue = 0;
+      let alertCount = 0;
+
+      appState.products.forEach(p => {
+        const m = getProductMetrics(p);
+        totalStockValue += m.stockValue;
+        if (m.status === 'LOW' || m.status === 'OUT') {
+          alertCount++;
+        }
+      });
+
+      const totalSalesRevenue = appState.factures.reduce((sum, f) => {
+        const fTotal = f.items.reduce((s, it) => s + (Number(it.qty) * Number(it.price)), 0);
+        return sum + fTotal;
+      }, 0);
+
+      const totalRestockCost = appState.restocks.reduce((sum, r) => {
+        return sum + (Number(r.qty) * Number(r.unitCost));
+      }, 0);
+
+      document.getElementById('kpi-skus').textContent = appState.products.length;
+      document.getElementById('kpi-stock-value').textContent = formatFCFA(totalStockValue);
+      document.getElementById('kpi-sales-total').textContent = formatFCFA(totalSalesRevenue);
+      document.getElementById('kpi-sales-count').textContent = `${appState.factures.length} facture(s) enregistrée(s)`;
+      document.getElementById('kpi-restock-total').textContent = formatFCFA(totalRestockCost);
+      document.getElementById('kpi-restock-count').textContent = `${appState.restocks.length} entrée(s) enregistrée(s)`;
+      document.getElementById('kpi-alerts').textContent = alertCount;
+    }
+
+    function refreshAllUI() {
+      updateKPIs();
+      populatePosProductSelect();
+      renderPosCart();
+      renderStockTable();
+      populateRestockProductSelect();
+      renderRestockHistory();
+      renderFactureHistory();
+    }
+
+    function initFormDefaults() {
+      const today = new Date().toISOString().split('T')[0];
+      document.getElementById('pos-date').value = today;
+      document.getElementById('restock-date').value = today;
+      document.getElementById('pos-facture-num').value = getNextFactureNumber();
+    }
+
+    // -----------------------------------------------------------------------
+    // 6. TAB 1: POINT OF SALE (POS) LOGIC
+    // -----------------------------------------------------------------------
+    function populatePosProductSelect() {
+      const filter = (document.getElementById('pos-product-filter').value || '').toLowerCase().trim();
+      const select = document.getElementById('pos-product-select');
+      const currentVal = select.value;
+
+      const filtered = appState.products.filter(p =>
+        p.name.toLowerCase().includes(filter) || p.ref.toLowerCase().includes(filter)
+      );
+
+      select.innerHTML = '';
+      if (filtered.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = 'Aucun article trouvé...';
+        select.appendChild(opt);
+        updatePosSelectedInfo();
+        return;
+      }
+
+      filtered.forEach(p => {
+        const m = getProductMetrics(p);
+        // Subtract any quantity already sitting in current POS cart
+        const inCartQty = posCart
+          .filter(c => c.ref === p.ref)
+          .reduce((s, c) => s + Number(c.qty), 0);
+        const remaining = Math.round((m.currentStock - inCartQty) * 100) / 100;
+
+        const opt = document.createElement('option');
+        opt.value = p.ref;
+        opt.textContent = `[${p.ref}] ${p.name} — Dispo: ${formatQty(remaining)} ${p.cond} (${Number(p.price).toLocaleString('fr-FR')} F)`;
+        select.appendChild(opt);
+      });
+
+      if (filtered.some(p => p.ref === currentVal)) {
+        select.value = currentVal;
+      }
+      updatePosSelectedInfo();
+    }
+
+    function updatePosSelectedInfo() {
+      const ref = document.getElementById('pos-product-select').value;
+      const product = appState.products.find(p => p.ref === ref);
+      if (!product) {
+        const stockEl = document.getElementById('pos-info-stock');
+        if (stockEl) stockEl.textContent = '0';
+
+        const priceEl = document.getElementById('pos-info-price');
+        if (priceEl) priceEl.textContent = '0 FCFA';
+
+        document.getElementById('pos-custom-price').value = '';
+        return;
+      }
+
+      const m = getProductMetrics(product);
+      const inCartQty = posCart
+        .filter(c => c.ref === product.ref)
+        .reduce((s, c) => s + Number(c.qty), 0);
+      const remaining = Math.round((m.currentStock - inCartQty) * 100) / 100;
+
+      const stockEl = document.getElementById('pos-info-stock');
+      if (stockEl) {
+        stockEl.textContent = `${formatQty(remaining)} ${product.cond}`;
+        stockEl.className = remaining <= 0 ? 'text-red-600 font-mono text-sm font-bold' : 'text-navy-800 font-mono text-sm font-bold';
+      }
+
+      const priceEl = document.getElementById('pos-info-price');
+      if (priceEl) priceEl.textContent = formatFCFA(product.price);
+      document.getElementById('pos-custom-price').value = product.price;
+    }
+
+    function addPosLineItem() {
+      const ref = document.getElementById('pos-product-select').value;
+      const qty = parseFloat(document.getElementById('pos-qty').value);
+      const customPrice = parseFloat(document.getElementById('pos-custom-price').value);
+
+      const product = appState.products.find(p => p.ref === ref);
+      if (!product) {
+        showToast('Veuillez sélectionner un article valide.', 'error');
+        return;
+      }
+      if (isNaN(qty) || qty <= 0) {
+        showToast('La quantité doit être supérieure à 0.', 'error');
+        return;
+      }
+      if (isNaN(customPrice) || customPrice < 0) {
+        showToast('Veuillez saisir un prix unitaire valide.', 'error');
+        return;
+      }
+
+      const m = getProductMetrics(product);
+      const alreadyInCart = posCart
+        .filter(c => c.ref === product.ref)
+        .reduce((s, c) => s + Number(c.qty), 0);
+      const available = Math.round((m.currentStock - alreadyInCart) * 100) / 100;
+
+      // Prevent overselling beyond available stock
+      if (qty > available) {
+        showToast(
+          `Stock insuffisant pour ${product.name} ! Disponible : ${formatQty(available)} ${product.cond} (Demandé : ${formatQty(qty)}).`,
+          'error'
+        );
+        return;
+      }
+
+      // Merge line if same product and same unit price
+      const existingLine = posCart.find(c => c.ref === product.ref && Number(c.price) === customPrice);
+      if (existingLine) {
+        existingLine.qty = Math.round((existingLine.qty + qty) * 100) / 100;
+      } else {
+        posCart.push({
+          ref: product.ref,
+          name: product.name,
+          qty: qty,
+          price: customPrice,
+          cond: product.cond
+        });
+      }
+
+      document.getElementById('pos-qty').value = '1';
+      renderPosCart();
+      populatePosProductSelect();
+      showToast(`${formatQty(qty)} ${product.cond} de ${product.name} ajouté(s).`, 'success');
+    }
+
+    function removePosCartItem(index) {
+      posCart.splice(index, 1);
+      renderPosCart();
+      populatePosProductSelect();
+    }
+
+    function clearPosCart() {
+      if (posCart.length === 0) return;
+      posCart = [];
+      renderPosCart();
+      populatePosProductSelect();
+      showToast('Panier de facture vidé.', 'info');
+    }
+
+    function renderPosCart() {
+      const tbody = document.getElementById('pos-cart-tbody');
+      if (posCart.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="7" class="py-10 px-4 text-center text-slate-400">
+              <i class="fa-solid fa-basket-shopping text-2xl mb-2 block text-slate-300"></i>
+              Aucun article ajouté. Sélectionnez un produit à gauche pour démarrer la facture.
+            </td>
+          </tr>
+        `;
+        document.getElementById('pos-item-count').textContent = '0';
+        document.getElementById('pos-grand-total').textContent = '0 FCFA';
+        return;
+      }
+
+      let grandTotal = 0;
+      tbody.innerHTML = posCart.map((item, idx) => {
+        const lineTotal = Math.round(item.qty * item.price);
+        grandTotal += lineTotal;
+        return `
+          <tr class="hover:bg-slate-50">
+            <td class="py-2.5 px-3 font-mono text-xs font-semibold text-slate-600">${item.ref}</td>
+            <td class="py-2.5 px-3 font-semibold text-slate-900">${item.name}</td>
+            <td class="py-2.5 px-3 text-right font-mono font-bold text-navy-800">${formatQty(item.qty)}</td>
+            <td class="py-2.5 px-3 text-right font-mono text-slate-700">${Number(item.price).toLocaleString('fr-FR')}</td>
+            <td class="py-2.5 px-3 text-center">
+              <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-bold">${item.cond}</span>
+            </td>
+            <td class="py-2.5 px-3 text-right font-mono font-bold text-slate-900">${lineTotal.toLocaleString('fr-FR')}</td>
+            <td class="py-2.5 px-2 text-center">
+              <button onclick="removePosCartItem(${idx})" class="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50 transition" title="Supprimer la ligne">
+                <i class="fa-solid fa-xmark"></i>
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      document.getElementById('pos-item-count').textContent = posCart.length;
+      document.getElementById('pos-grand-total').textContent = formatFCFA(grandTotal);
+    }
+
+    async function validateAndSaveFacture() {
+      const factureNum = (document.getElementById('pos-facture-num').value || '').trim();
+      const date = document.getElementById('pos-date').value;
+      const vendeur = (document.getElementById('pos-vendeur').value || 'ANGELA').trim().toUpperCase();
+      const caissier = (document.getElementById('pos-caissier').value || 'MB').trim().toUpperCase();
+
+      if (!factureNum) {
+        showToast('Veuillez renseigner le N° de Facture.', 'error');
+        return;
+      }
+      if (appState.factures.some(f => f.factureNum === factureNum)) {
+        showToast(`La Facture N° ${factureNum} existe déjà ! Veuillez utiliser un autre numéro.`, 'error');
+        return;
+      }
+      if (posCart.length === 0) {
+        showToast('Ajoutez au moins un article avant de valider la facture.', 'error');
+        return;
+      }
+
+      // Final stock verification before committing
+      for (const item of posCart) {
+        const product = appState.products.find(p => p.ref === item.ref);
+        const m = getProductMetrics(product);
+        if (item.qty > m.currentStock) {
+          showToast(`Stock insuffisant pour ${item.name} (Dispo: ${m.currentStock}).`, 'error');
+          return;
+        }
+      }
+
+      const newFacture = {
+        factureNum,
+        date,
+        vendeur,
+        caissier,
+        items: JSON.parse(JSON.stringify(posCart))
+      };
+
+      // Save through the SQLite-backed transaction API.
+      const saved = await saveInvoiceToServer(newFacture);
+      if (!saved) return;
+
+      // Reset POS form for next customer
+      posCart = [];
+      document.getElementById('pos-facture-num').value = getNextFactureNumber();
+
+      refreshAllUI();
+      showToast(`Facture N° ${factureNum} validée ! Stock déduit automatiquement.`, 'success');
+
+      // Open printable receipt modal immediately
+      openReceiptModal(factureNum);
+    }
+
+    // -----------------------------------------------------------------------
+    // 7. TAB 2: STOCK MASTER TABLE & INLINE EDITING
+    // -----------------------------------------------------------------------
+    function renderStockTable() {
+      const search = (document.getElementById('stock-search').value || '').toLowerCase().trim();
+      const statusFilter = document.getElementById('stock-status-filter').value;
+      const tbody = document.getElementById('stock-master-tbody');
+
+      const rows = appState.products
+        .map(p => ({ product: p, metrics: getProductMetrics(p) }))
+        .filter(({ product, metrics }) => {
+          const matchesText = product.name.toLowerCase().includes(search) || product.ref.toLowerCase().includes(search);
+          const matchesStatus = statusFilter === 'ALL' || metrics.status === statusFilter;
+          return matchesText && matchesStatus;
+        });
+
+      if (rows.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="11" class="py-10 text-center text-slate-400">
+              Aucun produit ne correspond à votre recherche.
+            </td>
+          </tr>
+        `;
+        return;
+      }
+
+      tbody.innerHTML = rows.map(({ product, metrics }) => {
+        let badge = `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">EN STOCK</span>`;
+        let rowBg = 'hover:bg-slate-50';
+        if (metrics.status === 'LOW') {
+          badge = `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">À COMMANDER</span>`;
+          rowBg = 'bg-amber-50/30 hover:bg-amber-50/70';
+        } else if (metrics.status === 'OUT') {
+          badge = `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-red-100 text-red-800">RUPTURE</span>`;
+          rowBg = 'bg-red-50/40 hover:bg-red-50/70';
+        }
+
+        return `
+          <tr class="${rowBg} transition">
+            <td class="py-2.5 px-3 font-mono text-xs font-bold text-navy-800">${product.ref}</td>
+            <td class="py-2.5 px-3 font-semibold text-slate-900">${product.name}</td>
+            <td class="py-2.5 px-3 text-center">
+              <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-bold">${product.cond}</span>
+            </td>
+            <td class="py-2.5 px-3 text-right">
+              <input type="number" min="0" step="50" value="${product.price}"
+                onchange="updateProductField('${product.ref}', 'price', this.value)"
+                class="w-24 text-right px-2 py-1 rounded-lg border border-transparent hover:border-slate-300 focus:border-navy-800 focus:bg-white bg-transparent font-mono font-semibold text-slate-800 focus:outline-none"
+                title="Cliquer pour modifier le PU" />
+            </td>
+            <td class="py-2.5 px-3 text-right font-mono text-slate-500">${formatQty(product.initialStock)}</td>
+            <td class="py-2.5 px-3 text-right font-mono font-semibold text-emerald-700">+${formatQty(metrics.stockIn)}</td>
+            <td class="py-2.5 px-3 text-right font-mono font-semibold text-amber-700">-${formatQty(metrics.soldQty)}</td>
+            <td class="py-2.5 px-3 text-right font-mono font-extrabold text-sm ${metrics.currentStock <= 0 ? 'text-red-600' : 'text-navy-900'} bg-slate-100/70">
+              ${formatQty(metrics.currentStock)}
+            </td>
+            <td class="py-2.5 px-3 text-right">
+              <input type="number" min="0" step="1" value="${product.reorderLevel}"
+                onchange="updateProductField('${product.ref}', 'reorderLevel', this.value)"
+                class="w-16 text-right px-2 py-1 rounded-lg border border-transparent hover:border-slate-300 focus:border-navy-800 focus:bg-white bg-transparent font-mono text-slate-600 focus:outline-none"
+                title="Cliquer pour modifier le seuil d'alerte" />
+            </td>
+            <td class="py-2.5 px-3 text-center">${badge}</td>
+            <td class="py-2.5 px-3 text-right font-mono font-bold text-slate-800">${metrics.stockValue.toLocaleString('fr-FR')}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function updateProductField(ref, field, newValue) {
+      if (!requireAdmin()) {
+        renderStockTable();
+        return;
+      }
+      const val = parseFloat(newValue);
+      if (isNaN(val) || val < 0) {
+        showToast('Valeur invalide.', 'error');
+        renderStockTable();
+        return;
+      }
+      updateProductFieldToServer(ref, field, val);
+    }
+
+    async function submitNewProductForm(e) {
+      e.preventDefault();
+      if (!requireAdmin()) return;
+      const payload = {
+        ref: document.getElementById('np-ref').value.trim().toUpperCase(),
+        cond: document.getElementById('np-cond').value,
+        name: document.getElementById('np-name').value.trim().toUpperCase(),
+        price: parseFloat(document.getElementById('np-price').value),
+        initialStock: parseFloat(document.getElementById('np-stock').value),
+        reorderLevel: parseFloat(document.getElementById('np-reorder').value)
+      };
+      const saved = await saveProductToServer(payload);
+      if (saved) {
+        e.target.reset();
+        toggleNewProductModal(false);
+        showToast(`Nouveau produit "${payload.name}" ajouté.`, 'success');
+      }
+    }
+
+    async function submitRestockForm(e) {
+      e.preventDefault();
+      if (!requireAdmin()) return;
+      const payload = {
+        date: document.getElementById('restock-date').value,
+        supplier: document.getElementById('restock-supplier').value,
+        ref: document.getElementById('restock-product-select').value,
+        qty: parseFloat(document.getElementById('restock-qty').value),
+        unitCost: parseFloat(document.getElementById('restock-unit-cost').value),
+        notes: document.getElementById('restock-notes').value
+      };
+      const saved = await saveRestockToServer(payload);
+      if (saved) {
+        document.getElementById('restock-qty').value = '10';
+        document.getElementById('restock-unit-cost').value = '';
+        document.getElementById('restock-notes').value = '';
+        showToast('Entrée de stock enregistrée.', 'success');
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // 8. ADD NEW PRODUCT MODAL
+    // -----------------------------------------------------------------------
+    function toggleNewProductModal(show) {
+      if (show && !requireAdmin()) return;
+      const modal = document.getElementById('new-product-modal');
+      if (show) {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      } else {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // 9. TAB 3: STOCK IN / RESTOCK (ACHATS)
+    // -----------------------------------------------------------------------
+    function populateRestockProductSelect() {
+      const select = document.getElementById('restock-product-select');
+      if (!select) return;
+      const currentVal = select.value;
+      select.innerHTML = appState.products.map(p => {
+        const m = getProductMetrics(p);
+        return '<option value="' + p.ref + '">[' + p.ref + '] ' + p.name + ' (Stock actuel: ' + formatQty(m.currentStock) + ' ' + p.cond + ')</option>';
+      }).join('');
+      if (appState.products.some(p => p.ref === currentVal)) {
+        select.value = currentVal;
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // 10. TAB 4: FACTURE HISTORY & AUTHENTIC PRINTABLE RECEIPT
+    // -----------------------------------------------------------------------
+    function renderFactureHistory() {
+      );
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="7" class="py-8 text-center text-slate-400">Aucune facture trouvée.</td>
+          </tr>
+        `;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(f => {
+        const totalTTC = f.items.reduce((s, it) => s + Math.round(Number(it.qty) * Number(it.price)), 0);
+        return `
+          <tr class="hover:bg-slate-50 transition">
+            <td class="py-3 px-4 font-mono font-extrabold text-navy-800">N° ${f.factureNum}</td>
+            <td class="py-3 px-4 font-mono text-xs text-slate-600">${f.date}</td>
+            <td class="py-3 px-4 font-bold text-slate-900">${f.client}</td>
+            <td class="py-3 px-4 text-xs text-slate-600">${f.vendeur} / ${f.caissier}</td>
+            <td class="py-3 px-4 text-center">
+              <span class="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-xs font-semibold">${f.items.length}</span>
+            </td>
+            <td class="py-3 px-4 text-right font-mono font-extrabold text-emerald-700">${formatFCFA(totalTTC)}</td>
+            <td class="py-3 px-4 text-center">
+              <button onclick="openReceiptModal('${f.factureNum}')" class="px-3 py-1.5 rounded-lg bg-navy-800 hover:bg-navy-900 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer">
+                <i class="fa-solid fa-eye"></i>
+                <span>Voir / Imprimer</span>
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function openReceiptModal(factureNum) {
+      const facture = appState.factures.find(f => f.factureNum === factureNum);
+      if (!facture) return;
+
+      const totalTTC = facture.items.reduce((s, it) => s + Math.round(Number(it.qty) * Number(it.price)), 0);
+      const formattedDate = facture.date.split('-').reverse().join('/');
+
+      const linesHTML = facture.items.map(item => {
+        const lineTotal = Math.round(Number(item.qty) * Number(item.price));
+        return `
+          <tr class="border-b border-slate-300 text-xs sm:text-sm">
+            <td class="py-2 px-2 font-mono font-semibold text-slate-700 border-r border-slate-300">${item.ref}</td>
+            <td class="py-2 px-2.5 font-bold text-slate-900 border-r border-slate-300">${item.name}</td>
+            <td class="py-2 px-2 text-right font-mono font-bold border-r border-slate-300">${Number(item.qty).toFixed(2)}</td>
+            <td class="py-2 px-2 text-right font-mono border-r border-slate-300">${Number(item.price).toLocaleString('fr-FR')}</td>
+            <td class="py-2 px-2 text-center font-semibold border-r border-slate-300">${item.cond}</td>
+            <td class="py-2 px-2.5 text-right font-mono font-bold text-slate-900">${lineTotal.toLocaleString('fr-FR')}</td>
+          </tr>
+        `;
+      }).join('');
+
+      document.getElementById('receipt-printable-body').innerHTML = `
+        <!-- Paper Invoice Header matching ETS PerahGroup physical layout -->
+        <div class="border-2 border-slate-800 p-4 sm:p-6 relative">
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-4 pb-4 border-b-2 border-slate-800">
+            <!-- Company Box -->
+            <div class="sm:col-span-6 border border-slate-400 p-3 rounded-lg bg-slate-50/60">
+              <h2 class="text-xl font-black tracking-tight text-navy-900">ETS PerahGroup</h2>
+              <p class="text-xs font-bold uppercase text-slate-700">Demi-Gros et Détail</p>
+              <p class="text-xs text-slate-600 mt-1">Marché Central — Yaoundé, Cameroun</p>
+              <p class="text-[11px] font-mono text-slate-500 mt-0.5">B.P. Yaoundé • Commerce Général</p>
+            </div>
+
+            <!-- Facture & Client Info -->
+            <div class="sm:col-span-6 flex flex-col justify-between space-y-2">
+              <div class="flex items-center justify-between border border-slate-400 px-3 py-2 rounded-lg">
+                <div>
+                  <span class="text-[11px] uppercase font-bold text-slate-500 block">Facture N°</span>
+                  <span class="text-lg font-mono font-black text-navy-900">${facture.factureNum}</span>
+                </div>
+                <div class="text-right">
+                  <span class="text-[11px] uppercase font-bold text-slate-500 block">Date</span>
+                  <span class="text-sm font-mono font-bold text-slate-800">${formattedDate}</span>
+                </div>
+              </div>
+
+              <div class="border border-slate-400 px-3 py-2 rounded-lg bg-amber-50/40">
+                <span class="text-[11px] uppercase font-bold text-slate-500 block">Nom Client</span>
+                <span class="text-base font-extrabold text-slate-900 tracking-wide">${facture.client}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Vendeur & Caissier Sub-bar -->
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 py-2.5 px-3 bg-slate-100 border-b border-slate-400 text-xs">
+            <div><span class="text-slate-500 font-semibold">Vendeur :</span> <strong class="font-mono text-slate-900">${facture.vendeur}</strong></div>
+            <div><span class="text-slate-500 font-semibold">Caissier :</span> <strong class="font-mono text-slate-900">${facture.caissier}</strong></div>
+            <div class="col-span-2 sm:col-span-1 sm:text-right"><span class="text-slate-500 font-semibold">Type :</span> <strong>BOUTIQUE / COMPTANT</strong></div>
+          </div>
+
+          <!-- Line Items Table -->
+          <div class="overflow-x-auto mt-3 border border-slate-800">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="bg-slate-200 border-b-2 border-slate-800 text-[11px] font-extrabold uppercase tracking-wider">
+                  <th class="py-2 px-2 border-r border-slate-400">Référence</th>
+                  <th class="py-2 px-2.5 border-r border-slate-400">Désignation</th>
+                  <th class="py-2 px-2 text-right border-r border-slate-400">Qté</th>
+                  <th class="py-2 px-2 text-right border-r border-slate-400">PU Consommateur</th>
+                  <th class="py-2 px-2 text-center border-r border-slate-400">Cond.</th>
+                  <th class="py-2 px-2.5 text-right">Montant TTC</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${linesHTML}
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Footer: LIVRÉ Stamp + Total TTC -->
+          <div class="mt-5 flex flex-col sm:flex-row items-center justify-between gap-4 pt-3">
+            <div class="livre-stamp px-4 py-2 rounded-md text-center select-none">
+              <div class="text-xs font-extrabold uppercase">ETS PerahGroup</div>
+              <div class="text-base font-black tracking-widest">LIVRÉ</div>
+              <div class="text-[10px] font-semibold">Merci pour la Confiance</div>
+            </div>
+
+            <div class="w-full sm:w-auto border-2 border-slate-900 rounded-xl px-5 py-3 bg-slate-50 text-right">
+              <span class="text-xs font-extrabold uppercase tracking-wider text-slate-600 block">Total TTC (FCFA)</span>
+              <span class="text-2xl font-mono font-black text-navy-900">${totalTTC.toLocaleString('fr-FR')} FCFA</span>
+            </div>
+          </div>
+
+          <div class="mt-5 pt-3 border-t border-dashed border-slate-400 text-[11px] text-slate-500 flex flex-col sm:flex-row justify-between gap-1">
+            <span>Les marchandises vendues et livrées ne sont ni reprises ni échangées.</span>
+            <span class="font-mono">Document généré par Système POS ETS PerahGroup</span>
+          </div>
+        </div>
+      `;
+
+      const modal = document.getElementById('receipt-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('block');
+    }
+
+    function closeReceiptModal() {
+      const modal = document.getElementById('receipt-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('block');
+    }
+
+    // -----------------------------------------------------------------------
+    // 11. CSV EXPORT FOR EXCEL COMPATIBILITY
+    // -----------------------------------------------------------------------
+    function exportStockCSV() {
+      const headers = [
+        'Reference',
+        'Designation',
+        'Conditionnement',
+        'PU_Vente_FCFA',
+        'Stock_Initial',
+        'Entrees_Stock_Plus',
+        'Quantite_Vendue_Moins',
+        'Stock_Actuel',
+        'Seuil_Alerte',
+        'Statut',
+        'Valeur_Stock_FCFA'
+      ];
+
+      const csvRows = [headers.join(';')];
+
+      appState.products.forEach(p => {
+        const m = getProductMetrics(p);
+        const statusLabel = m.status === 'OUT' ? 'RUPTURE' : (m.status === 'LOW' ? 'A COMMANDER' : 'EN STOCK');
+        const row = [
+          p.ref,
+          `"${p.name.replace(/"/g, '""')}"`,
+          p.cond,
+          p.price,
+          p.initialStock,
+          m.stockIn,
+          m.soldQty,
+          m.currentStock,
+          p.reorderLevel,
+          statusLabel,
+          m.stockValue
+        ];
+        csvRows.push(row.join(';'));
+      });
+
+      // Add UTF-8 BOM so Excel opens French accents cleanly
+      const csvContent = '\uFEFF' + csvRows.join('\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      const today = new Date().toISOString().split('T')[0];
+
+      link.setAttribute('href', url);
+      link.setAttribute('download', `ETS_TOP_FIVE_Stock_Master_${today}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      showToast('Fichier CSV exporté pour Excel !', 'success');
+    }
+
+    // -----------------------------------------------------------------------
+    // 12. BOOTSTRAP APPLICATION ON LOAD
+    // -----------------------------------------------------------------------
+    window.addEventListener('DOMContentLoaded', async () => {
+      initFormDefaults();
+      await loadServerState();
+      refreshAllUI();
+      setLanguage(localStorage.getItem('ets_language') || 'fr');
+    });
+
+    let adminToken = sessionStorage.getItem('ets_admin_token') || '';
+
+    function openAdminLogin() {
+      const modal = document.getElementById('admin-login-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      document.getElementById('admin-password').focus();
+    }
+
+    function closeAdminLogin() {
+      const modal = document.getElementById('admin-login-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      document.getElementById('admin-password').value = '';
+    }
+
+    async function submitAdminLogin(event) {
+      event.preventEvent && event.preventEvent();
+      event.preventDefault();
+      const password = document.getElementById('admin-password').value;
+      try {
+        const response = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Login failed');
+        adminToken = data.token;
+        sessionStorage.setItem('ets_admin_token', adminToken);
+        closeAdminLogin();
+        document.getElementById('admin-login-btn').innerHTML = '<i class="fa-solid fa-user-shield"></i><span>Admin actif</span>';
+        ['kpi-skus-card','kpi-stock-card','kpi-restock-card','kpi-alerts-card','export-stock-btn','reset-demo-btn'].forEach(id => {
+          document.getElementById(id)?.classList.remove('hidden');
+          if (id === 'export-stock-btn' || id === 'reset-demo-btn') document.getElementById(id)?.classList.add('flex');
+        });
+        ['tab-btn-stock','tab-btn-restock'].forEach(id => document.getElementById(id)?.classList.remove('hidden'));
+        await loadServerState();
+        refreshAllUI();
+        showToast('Administration déverrouillée.', 'success');
+      } catch (error) {
+        showToast(error.message, 'error');
+      }
+    }
+
+    function requireAdmin() {
+      if (!adminToken) {
+        openAdminLogin();
+        showToast('Connexion administrateur requise.', 'warning');
+        return false;
+      }
+      return true;
+    }
+
+    async function loadServerState() {
+      try {
+        const response = await fetch('/api/state');
+        if (!response.ok) return;
+        appState = await response.json();
+        refreshAllUI();
+      } catch (_) {
+        // The existing local interface remains available if the server is offline.
+      }
+    }
+
+    async function saveProductToServer(payload) {
+      if (!requireAdmin()) return false;
+      try {
+        const response = await fetch('/api/admin/products', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify(payload)
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Unable to add product');
+        appState = data;
+        refreshAllUI();
+        return true;
+      } catch (error) {
+        showToast(error.message, 'error');
+        return false;
+      }
+    }
+
+    async function updateProductFieldToServer(ref, field, value) {
+      if (!requireAdmin()) return;
+      const payload = field === 'price' ? { price: value } :
+        field === 'reorderLevel' ? { reorderLevel: value } :
+        field === 'initialStock' ? { initialStock: value } : {};
+      try {
+        const response = await fetch(`/api/admin/products/${encodeURIComponent(ref)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify(payload)
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Unable to update product');
+        appState = data;
+        refreshAllUI();
+      } catch (error) {
+        showToast(error.message, 'error');
+        renderStockTable();
+      }
+    }
+
+    async function saveRestockToServer(payload) {
+      if (!requireAdmin()) return false;
+      try {
+        const response = await fetch('/api/admin/restocks', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify(payload)
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Unable to record restock');
+        appState = data;
+        refreshAllUI();
+        return true;
+      } catch (error) {
+        showToast(error.message, 'error');
+        return false;
+      }
+    }
+
+    async function saveInvoiceToServer(payload) {
+      try {
+        const response = await fetch('/api/sales', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Unable to save invoice');
+        appState = data;
+        refreshAllUI();
+        return true;
+      } catch (error) {
+        showToast(error.message, 'error');
+        return false;
+      }
+    }
+
+    function setLanguage(language) {
+      localStorage.setItem('ets_language', language);
+      document.documentElement.lang = language;
+      const isEnglish = language === 'en';
+      document.getElementById('lang-fr').className = isEnglish
+        ? 'px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-200 hover:bg-white/10 transition'
+        : 'px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white text-navy-800 shadow-sm transition';
+      document.getElementById('lang-en').className = isEnglish
+        ? 'px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white text-navy-800 shadow-sm transition'
+        : 'px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-200 hover:bg-white/10 transition';
+      showToast(isEnglish ? 'Language changed to English.' : 'Langue changée en français.', 'info');
+    }
+
+    // =========================================================================
+    // RESTOCK HISTORY RENDERER
+    // =========================================================================
+    function renderRestockHistory() {
+      const tbody = document.getElementById('restock-history-tbody');
+      if (!tbody) return;
+      if (!appState.restocks.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-slate-400">Aucun arrivage enregistré pour le moment.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = appState.restocks.map(r => {
+        const total = Math.round(Number(r.qty) * Number(r.unitCost));
+        return '<tr><td class="py-2.5 px-3">' + r.date + '</td><td class="py-2.5 px-3">' + r.supplier + '</td><td class="py-2.5 px-3">' + r.name + '</td><td class="py-2.5 px-3 text-right">+' + formatQty(r.qty) + '</td><td class="py-2.5 px-3 text-right">' + Number(r.unitCost).toLocaleString('fr-FR') + '</td><td class="py-2.5 px-3 text-right">' + total.toLocaleString('fr-FR') + ' F</td></tr>';
+      }).join('');
+    }
+  </script>
+
+  <!-- Administrator Login Modal -->
+  <div id="admin-login-modal" class="fixed inset-0 z-[60] hidden bg-slate-900/60 backdrop-blur-sm items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 border border-slate-200">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-lg font-extrabold text-navy-800"><i class="fa-solid fa-shield-halved mr-2"></i><span>Administrateur</span></h3>
+        <button onclick="closeAdminLogin()" class="w-8 h-8 rounded-lg text-slate-400 hover:bg-slate-100" type="button"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <form onsubmit="submitAdminLogin(event)" class="space-y-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Mot de passe administrateur</label>
+          <input id="admin-password" type="password" autocomplete="current-password" required class="w-full px-3 py-3 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-navy-800" />
+        </div>
+        <button type="submit" class="w-full py-3 rounded-xl bg-navy-800 hover:bg-navy-900 text-white font-bold">Se connecter</button>
+      </form>
+    </div>
+  </div>
+</body>
+</html>
