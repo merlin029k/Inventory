@@ -1,19 +1,42 @@
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
-const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const Database = require('better-sqlite3');
+const fs = require('fs');
+const path = require('path');
 
 const app = express();
 const port = process.env.PORT || 3000;
-const jwtSecret = process.env.JWT_SECRET || 'change-this-jwt-secret-in-production';
-const adminPassword = process.env.ADMIN_PASSWORD || 'Cam237k';
-const db = new Database(process.env.DB_FILE || 'inventory.db');
+const jwtSecret = process.env.JWT_SECRET;
+const adminPassword = process.env.ADMIN_PASSWORD;
 
-app.use(cors());
+if (process.env.NODE_ENV === 'production' && (!jwtSecret || !adminPassword)) {
+  console.error('Missing JWT_SECRET or ADMIN_PASSWORD environment variables');
+  process.exit(1);
+}
+
+const crypto = require('crypto');
+// Never ship a default secret/password: in development, generate throwaway ones.
+const resolvedJwtSecret = jwtSecret || crypto.randomBytes(32).toString('hex');
+const resolvedAdminPassword = adminPassword || crypto.randomBytes(6).toString('hex');
+if (!adminPassword) console.warn('DEV ONLY - temporary admin password:', resolvedAdminPassword);
+const safeEqual = (a, b) => {
+  const x = crypto.createHash('sha256').update(a).digest();
+  const y = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(x, y);
+};
+const loginFails = new Map(); // ip -> { n, until }
+const dbFile = process.env.DB_FILE
+  ? path.resolve(process.env.DB_FILE)
+  : path.resolve(__dirname, 'inventory.db');
+fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+const db = new Database(dbFile);
+
+app.use(cors({ origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',').map(value => value.trim()) : true }));
 app.use(express.json({ limit: '2mb' }));
-app.use(express.static(__dirname));
+// Serve only the app page (never server.js, the database or other project files).
+app.get('/', (_req, res) => res.sendFile(path.join(__dirname, 'home.html')));
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS products (
@@ -68,7 +91,7 @@ function authAdmin(req, res, next) {
   const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   if (!token) return res.status(401).json({ error: 'Authentication required' });
   try {
-    const payload = jwt.verify(token, jwtSecret);
+    const payload = jwt.verify(token, resolvedJwtSecret);
     if (payload.role !== 'admin') throw new Error('Invalid role');
     next();
   } catch (_) {
@@ -83,7 +106,7 @@ function audit(action, details) {
 function getState() {
   const products = db.prepare('SELECT ref, name, cond, price, initial_stock AS initialStock, reorder_level AS reorderLevel FROM products ORDER BY name').all();
   const restocks = db.prepare('SELECT id, date, supplier, ref, name, qty, unit_cost AS unitCost, notes FROM restocks ORDER BY date DESC, created_at DESC').all();
-  const factures = db.prepare('SELECT facture_num AS factureNum, date, vendeur, caissier, total FROM factures ORDER BY created_at DESC').all()
+  const factures = db.prepare('SELECT facture_num AS factureNum, date, client, vendeur, caissier, total FROM factures ORDER BY created_at DESC').all()
     .map(f => ({
       ...f,
       items: db.prepare('SELECT ref, name, qty, price, cond FROM invoice_items WHERE facture_num = ?').all(f.factureNum)
@@ -94,7 +117,7 @@ function getState() {
 function getPublicState() {
   const products = db.prepare('SELECT ref, name, cond, price FROM products ORDER BY name').all()
     .map(p => ({ ...p, initialStock: 0, reorderLevel: 0 }));
-  const factures = db.prepare('SELECT facture_num AS factureNum, date, vendeur, caissier, total FROM factures ORDER BY created_at DESC').all()
+  const factures = db.prepare('SELECT facture_num AS factureNum, date, client, vendeur, caissier, total FROM factures ORDER BY created_at DESC').all()
     .map(f => ({
       ...f,
       items: db.prepare('SELECT ref, name, qty, price, cond FROM invoice_items WHERE facture_num = ?').all(f.factureNum)
@@ -103,9 +126,17 @@ function getPublicState() {
 }
 
 app.post('/api/auth/login', (req, res) => {
-  const password = String(req.body.password || '');
-  if (password !== adminPassword) return res.status(401).json({ error: 'Incorrect administrator password' });
-  const token = jwt.sign({ role: 'admin' }, jwtSecret, { expiresIn: '8h' });
+  const rec = loginFails.get(req.ip) || { n: 0, until: 0 };
+  if (rec.until > Date.now()) return res.status(429).json({ error: 'Too many attempts. Try again in a few minutes.' });
+  const password = String((req.body && req.body.password) || '');
+  if (!safeEqual(password, resolvedAdminPassword)) {
+    rec.n += 1;
+    if (rec.n >= 5) { rec.until = Date.now() + 10 * 60 * 1000; rec.n = 0; }
+    loginFails.set(req.ip, rec);
+    return res.status(401).json({ error: 'Incorrect administrator password' });
+  }
+  loginFails.delete(req.ip);
+  const token = jwt.sign({ role: 'admin' }, resolvedJwtSecret, { expiresIn: '8h' });
   audit('admin.login', { success: true });
   res.json({ token });
 });
@@ -114,7 +145,7 @@ app.get('/api/state', (req, res) => {
   const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   if (token) {
     try {
-      const payload = jwt.verify(token, jwtSecret);
+      const payload = jwt.verify(token, resolvedJwtSecret);
       if (payload.role === 'admin') return res.json(getState());
     } catch (_) {}
   }
@@ -127,7 +158,7 @@ app.post('/api/admin/products', authAdmin, (req, res) => {
   try {
     db.prepare(`INSERT INTO products(ref,name,cond,price,initial_stock,reorder_level) VALUES(?,?,?,?,?,?)`)
       .run(String(ref).trim().toUpperCase(), String(name).trim().toUpperCase(), cond || 'UNITÉ', Number(price || 0), Number(initialStock || 0), Number(reorderLevel || 0));
-    audit('product.created', req.body);
+    audit('product.created', { ref, name, cond, price, initialStock, reorderLevel });
     res.status(201).json(getState());
   } catch (error) {
     res.status(409).json({ error: 'Product reference already exists' });
@@ -152,13 +183,14 @@ app.put('/api/admin/products/:ref', authAdmin, (req, res) => {
 
 app.post('/api/admin/restocks', authAdmin, (req, res) => {
   const { date, supplier, ref, qty, unitCost, notes } = req.body;
+  if (!ref || !date || !supplier) return res.status(400).json({ error: 'Date, supplier and product are required' });
   const product = db.prepare('SELECT name FROM products WHERE ref=?').get(String(ref).toUpperCase());
   if (!product) return res.status(404).json({ error: 'Product not found' });
   if (Number(qty) <= 0) return res.status(400).json({ error: 'Quantity must be positive' });
   const id = 'RST-' + Date.now();
   db.prepare('INSERT INTO restocks(id,date,supplier,ref,name,qty,unit_cost,notes) VALUES(?,?,?,?,?,?,?,?)')
     .run(id, date, String(supplier).toUpperCase(), String(ref).toUpperCase(), product.name, Number(qty), Number(unitCost || 0), notes || '');
-  audit('stock.restocked', req.body);
+  audit('stock.restocked', { ref, qty, unitCost, supplier });
   res.status(201).json(getState());
 });
 
@@ -199,4 +231,8 @@ app.get('/api/audit', authAdmin, (_req, res) => {
   res.json(db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT 200').all());
 });
 
-app.listen(port, () => console.log(`ETS PerahGroup server running at http://localhost:${port}`));
+app.get('/health', (_req, res) => {
+  res.json({ ok: true, database: path.basename(dbFile) });
+});
+
+app.listen(port, '0.0.0.0', () => console.log(`ETS PerahGroup server running on port ${port}`));

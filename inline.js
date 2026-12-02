@@ -20,6 +20,11 @@ tailwind.config = {
   
 
     const STORAGE_KEY = 'ets_top_five_pos_v1';
+    const API_BASE = (window.ETS_API_BASE_URL || '').replace(/\/$/, '');
+
+    function apiUrl(path) {
+      return API_BASE + path;
+    }
 
     // -----------------------------------------------------------------------
     // 1. INITIAL DEMO DATA (Exact items & Facture N° 69580 from user receipt)
@@ -609,7 +614,7 @@ tailwind.config = {
         const m = getProductMetrics(p);
         return '<option value="' + p.ref + '">[' + p.ref + '] ' + p.name + ' (Stock actuel: ' + formatQty(m.currentStock) + ' ' + p.cond + ')</option>';
       }).join('');
-      if appState.products.some(p => p.ref === currentVal) {
+      if (appState.products.some(p => p.ref === currentVal)) {
         select.value = currentVal;
       }
     }
@@ -877,7 +882,8 @@ tailwind.config = {
 
     async function loadServerState() {
       try {
-        const response = await fetch('/api/state');
+        const headers = adminToken ? { Authorization: `Bearer ${adminToken}` } : {};
+        const response = await fetch(apiUrl('/api/state'), { headers });
         if (!response.ok) return;
         appState = await response.json();
         refreshAllUI();
